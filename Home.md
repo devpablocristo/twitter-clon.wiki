@@ -1,82 +1,89 @@
-# Twitter Clone  
+# Twitter Clone
 
-Esta documentación describe la solución diseñada para crear una versión simplificada de una plataforma de microblogging (similar a Twitter) que permita a los usuarios publicar tweets, seguir a otros usuarios y consultar un timeline de mensajes.
+Esta solución implementa una versión simplificada de una plataforma de microblogging similar a Twitter. La aplicación permite a los usuarios publicar mensajes cortos (tweets), seguir a otros usuarios y consultar un timeline que muestra los tweets de los usuarios seguidos.
 
 ---
 
 ## 1. Introducción
 
-Este proyecto es un punto de partida para desarrollar una plataforma de microblogging escalable, pensada para soportar millones de usuarios. La solución está orientada a optimizar las operaciones de lectura, aprovechando estrategias de cache y almacenamiento distribuido.
+Este proyecto es un punto de partida para desarrollar una plataforma de microblogging escalable, orientada a optimizar las operaciones de lectura y preparada para soportar millones de usuarios. La solución aprovecha técnicas modernas de desarrollo, separación de responsabilidades y una arquitectura limpia (Clean Architecture) basada en principios de Arquitectura Hexagonal.
 
 ---
 
 ## 2. Objetivo
 
-- **Publicar tweets:** Permitir a los usuarios enviar mensajes cortos que no excedan un límite (por ejemplo, 280 caracteres).  
-- **Follow:** Permitir a los usuarios seguir a otros usuarios.  
-- **Timeline:** Permitir la consulta de una línea de tiempo que muestre los tweets publicados por los usuarios a los que se sigue.
+- **Tweets:** Permitir que los usuarios publiquen mensajes cortos (máximo 280 caracteres).
+- **Follow:** Permitir que los usuarios sigan a otros usuarios.
+- **Timeline:** Permitir a los usuarios consultar una línea de tiempo que agrupe los tweets de aquellos usuarios que siguen.
 
 ---
 
 ## 3. Requerimientos Funcionales
 
 ### Tweets
-- Los usuarios pueden publicar mensajes de hasta 280 caracteres.
+- Publicar mensajes de hasta 280 caracteres.
+- Al guardar un tweet, este se almacena en Cassandra y se difunde (fan‑out) a la línea de tiempo de cada seguidor.
 
 ### Follow
-- Los usuarios pueden seguir a otros usuarios, estableciendo relaciones de seguimiento.
+- Los usuarios pueden establecer relaciones de seguimiento para recibir los tweets de otros usuarios.
 
 ### Timeline
-- Los usuarios pueden ver un timeline que agrupa los tweets de todos los usuarios que siguen, ordenados de forma descendente por fecha de publicación.
+- Se debe poder consultar el timeline (línea de tiempo) de un usuario, el cual se compone de los tweets publicados por los usuarios a los que sigue.
 
 ---
 
 ## 4. Suposiciones y Consideraciones de Negocio
 
-- **Usuarios válidos:** No se implementa un módulo de autenticación o manejo de sesiones. Se asume que todos los usuarios son válidos y que el identificador del usuario se recibe en el request (header, query o body).
-- **Optimización para lecturas:** La solución está optimizada para consultas (lecturas) frecuentes, ya que el timeline es una funcionalidad crítica.
-- **Escalabilidad:** Se debe pensar una solución que permita escalar a millones de usuarios.
-- **Tecnologías en memoria:** En un entorno de prueba se puede usar una base de datos in‑memory, aunque en el diseño se especifica el uso de bases de datos distribuidas y cachés.
-- **Testing:** Se valoran los tests (unitarios, de integración y de aceptación) que cubren los casos de uso principales.
+Las suposiciones y decisiones clave se encuentran descritas en el archivo `business.txt`. Algunas de las consideraciones importantes son:
+
+- **Usuarios válidos:** No se implementa un módulo de autenticación ni se manejan sesiones. Se asume que todos los usuarios son válidos y se utiliza un identificador (por ejemplo, enviado en el request) para identificarlos.
+- **Optimización para Lecturas:** La aplicación está optimizada para lecturas frecuentes, utilizando caché (Redis) y vistas denormalizadas (Cassandra) para el timeline.
+- **Escalabilidad:** La arquitectura está diseñada para escalar a millones de usuarios. Se utilizan bases de datos distribuidas (Cassandra) para el almacenamiento de tweets, y Redis para cachear el timeline y mejorar la latencia.
+- **Tecnologías en producción:** Si bien en un entorno de prueba se pueden usar soluciones in‑memory, en el diseño se especifica el uso de herramientas robustas y distribuidas (Cassandra, PostgreSQL, RabbitMQ, etc.) para ambientes de producción.
 
 ---
 
 ## 5. Diseño Arquitectónico
 
-La solución se ha estructurado siguiendo principios de **Clean Architecture** y **Arquitectura Hexagonal**. Se han definido capas bien separadas que incluyen:
+La solución se ha diseñado siguiendo los principios de **Clean Architecture** y **Arquitectura Hexagonal**. Se separa la aplicación en capas independientes:
 
 ### 5.1. Dominio y Casos de Uso
 - **Tweets:**  
-  - Creación de tweets.
-  - Guardado de tweets en Cassandra.
-  - Fan‑out de tweets a la línea de tiempo de los seguidores.
+  - *Dominio:* Se define la entidad `Tweet` con sus atributos (ID, UserID, Content, CreatedAt) y la regla de negocio (por ejemplo, límite de 280 caracteres).  
+  - *Casos de Uso:* Incluyen la creación de tweets, el almacenamiento en Cassandra y el proceso de difusión (fan‑out) a los timelines de los seguidores.
+  
 - **Usuarios:**  
-  - Gestión de usuarios (creación, eliminación, consulta).
-  - Gestión de relaciones de seguimiento.
+  - *Dominio:* Se define la entidad `User` con información relevante (PersonID, Credentials, UserType, EmailValidated, etc.).  
+  - *Casos de Uso:* Gestión de usuarios (creación, consulta, actualización y eliminación) y establecimiento de relaciones de seguimiento.
+
 - **Personas:**  
-  - Datos personales de cada usuario, gestionados mediante PostgreSQL.
+  - *Dominio:* La entidad `Person` almacena información personal y se gestiona a través de PostgreSQL.  
+  - *Casos de Uso:* Creación, consulta, actualización y eliminación de personas.
 
 ### 5.2. Repositorios e Infraestructura
 - **Cassandra:**  
-  - Almacenamiento de tweets y vista desnormalizada (`timeline_by_user`).
+  - Almacena los tweets y la vista desnormalizada para el timeline (`timeline_by_user`). Esta tecnología se elige por su escalabilidad y rendimiento en lecturas distribuidas.
+  
 - **Redis:**  
-  - Cacheo del timeline para mejorar la latencia de las consultas.
+  - Se utiliza para cachear el timeline, reduciendo la latencia en las consultas.
+  
 - **PostgreSQL:**  
-  - Almacenamiento de datos de usuarios y personas.
+  - Se utiliza para almacenar datos de la entidad `Person`. Se emplea pgxpool para la conexión y GORM para la entidad `User`.
+
 - **RabbitMQ:**  
-  - Broker de mensajes para la publicación de eventos (por ejemplo, cuando se crea un tweet).
+  - Se utiliza para la publicación asíncrona de eventos (por ejemplo, cuando se crea un tweet). Esto permite procesar tareas en segundo plano (como el fan‑out del tweet a los seguidores) de forma desacoplada.
 
 ### 5.3. Comunicación y Mensajería
 - **Eventos asíncronos:**  
-  - Al crear un tweet, se envía un evento mediante RabbitMQ. Esto permite que otros componentes (por ejemplo, el fan‑out hacia el timeline) se procesen de forma asíncrona, facilitando la escalabilidad.
+  - Al crear un tweet, se envía un evento a RabbitMQ para que otros componentes (como el mecanismo de fan‑out) puedan procesar la información de forma asíncrona.
 
 ### 5.4. Inyección de Dependencias
 - **Google Wire:**  
-  - Se utiliza Wire para inyectar todas las dependencias de manera centralizada, asegurando la separación de concerns y facilitando el testing.
+  - Se utiliza para inyectar de forma centralizada todas las dependencias, lo que facilita la escalabilidad y el testing de la aplicación.
 
 ### 5.5. Contenerización y Despliegue
-- **Docker:**  
-  - Todos los servicios (Cassandra, Redis, PostgreSQL, RabbitMQ) se ejecutan en contenedores Docker para facilitar el desarrollo, testing y despliegue.
+- **Docker y Docker Compose:**  
+  - Todos los servicios (Cassandra, PostgreSQL, Redis, RabbitMQ) se ejecutan en contenedores, lo que permite replicar fácilmente el entorno de producción en desarrollo y pruebas.
 - **Orquestación:**  
   - La solución está preparada para ser desplegada en entornos orquestados (por ejemplo, Kubernetes) si fuera necesario.
 
@@ -85,30 +92,30 @@ La solución se ha estructurado siguiendo principios de **Clean Architecture** y
 ## 6. Tecnologías Utilizadas
 
 - **Lenguaje:** Go (Golang)
-- **Framework HTTP:** Gin
-- **Base de Datos NoSQL:** Cassandra (para tweets y timeline)
-- **Base de Datos SQL:** PostgreSQL (para usuarios y personas)
+- **Framework Web:** Gin
+- **Bases de Datos:**  
+  - **Cassandra:** Almacenamiento de tweets y timeline.  
+  - **PostgreSQL:** Gestión de datos de personas y usuarios.
 - **Cache:** Redis
 - **Mensajería:** RabbitMQ
-- **ORM y Clientes DB:**  
-  - GORM para PostgreSQL (usuarios).  
-  - pgxpool para PostgreSQL (personas).  
-  - gocql para Cassandra.
-- **Testing:**  
-  - Testify y GoMock.
+- **ORM / Clientes de BD:**  
+  - **GORM:** Para la persistencia de usuarios en PostgreSQL.  
+  - **pgxpool:** Para la persistencia de personas en PostgreSQL.  
+  - **gocql:** Para la conexión a Cassandra.
 - **Inyección de Dependencias:** Google Wire
-- **Contenerización:** Docker
+- **Testing:** Testify y GoMock
+- **Contenerización:** Docker y Docker Compose
 
 ---
 
 ## 7. Estrategia de Testing
 
-La solución incorpora diversas pruebas:
+Se implementaron distintos niveles de pruebas para asegurar la robustez de la solución:
 - **Pruebas Unitarias:** Validan la lógica de cada componente de forma aislada.
-- **Pruebas de Integración:** Simulan escenarios reales (por ejemplo, creación de tweets, seguimiento de usuarios y consulta de timeline) utilizando implementaciones reales de Cassandra, Redis, PostgreSQL y RabbitMQ.
-- **Tests Funcionales:** Se validan los endpoints expuestos mediante el framework Gin.
+- **Pruebas de Integración:** Simulan escenarios reales, como la creación de tweets, el establecimiento de relaciones de seguimiento y la consulta del timeline utilizando implementaciones reales de Cassandra, Redis, PostgreSQL y RabbitMQ.
+- **Pruebas Funcionales:** Se validan los endpoints expuestos a través de Gin.
 
-Los tests se pueden ejecutar utilizando:
+Para ejecutar los tests de integración, asegúrate de tener levantados los servicios y de cargar las variables de entorno necesarias, luego ejecuta:
 
 ```bash
 go test -v ./projects/qh/internal/tweet/integration-tests
@@ -116,17 +123,93 @@ go test -v ./projects/qh/internal/tweet/integration-tests
 
 ---
 
-## 8. Instrucciones para Ejecutar el Proyecto
+## 8. Ejecución del Proyecto
 
 ### 8.1. Requisitos Previos
 
-- Tener Docker y Docker Compose instalados.
-- Configurar las variables de entorno necesarias, por ejemplo:
+- [Docker](https://www.docker.com/) y [Docker Compose](https://docs.docker.com/compose/)
+- [Make](https://www.gnu.org/software/make/)
+- [Go](https://golang.org/)
+
+### 8.2. Entorno de Desarrollo
+
+1. Clona el repositorio y accede al directorio del proyecto:
+   ```bash
+   git clone https://github.com/tu_usuario/tu_repositorio.git
+   cd tu_repositorio/projects/qh
+   ```
+
+2. Levanta los servicios utilizando Docker Compose:
+   ```bash
+   docker-compose up -d
+   ```
+
+3. Construye la aplicación para el entorno de desarrollo:
+   ```bash
+   make qh-dev-build
+   ```
+
+4. Para depurar en Visual Studio Code:
+   - Abre el proyecto en VS Code.
+   - Usa la opción "Attach" (F5) para iniciar el debugger.
+
+### 8.3. Entorno de Prueba / Staging
+
+1. Asegúrate de que los servicios de Docker Compose estén en ejecución.
+2. Construye la aplicación para el entorno de prueba:
+   ```bash
+   make qh-stg-build
+   ```
+
+---
+
+## 9. Instrucciones para Ejecutar el Proyecto
+
+### 9.1. Variables de Entorno
+
+Configura las siguientes variables de entorno (pueden definirse en un archivo `.env`):
+
+- **Cassandra:**  
   - `CASSANDRA_HOST`, `CASSANDRA_PORT`, `CASSANDRA_USERNAME`, `CASSANDRA_PASSWORD`
-  - `POSTGRES_CONN` (cadena de conexión para PostgreSQL)
+- **PostgreSQL:**  
+  - `POSTGRES_CONN` (cadena de conexión, p. ej., `postgres://user:password@host:port/dbname?sslmode=disable`)
+- **RabbitMQ:**  
   - `RABBITMQ_ROUTING_KEY`
+- **Redis:**  
   - `REDIS_HOST`, `REDIS_PORT`, etc.
 
-### 8.2. Migraciones de Base de Datos
+### 9.2. Migraciones de Base de Datos
 
-Ejecuta las migraciones para PostgreSQL y Cassandra (según la documentación interna o comandos proporcionados en el proyecto).
+Ejecuta las migraciones para PostgreSQL y Cassandra (consulte la documentación interna para los comandos necesarios).
+
+---
+
+## 10. Arquitectura Hexagonal y Separación de Capas
+
+La aplicación se organiza en las siguientes capas:
+
+- **Dominio:**  
+  - Define las entidades y las reglas de negocio (por ejemplo, `Tweet`, `User`, `Person`).
+
+- **Casos de Uso (Aplicación):**  
+  - Implementa la lógica de negocio a través de servicios y casos de uso (por ejemplo, crear un tweet, seguir a un usuario, consultar el timeline).
+
+- **Puertos y Adaptadores:**  
+  - **Adaptadores de Entrada:** Controladores HTTP (utilizando Gin) que exponen los endpoints.
+  - **Adaptadores de Salida:** Repositorios y servicios externos para Cassandra, Redis, PostgreSQL y RabbitMQ.
+  - **Inyección de Dependencias:** Se utiliza Google Wire para inyectar y configurar los adaptadores y casos de uso, lo que permite la independencia y testabilidad de cada capa.
+
+- **Infraestructura:**  
+  - Contiene la configuración de bases de datos, colas, cache y otros servicios externos. Todo está contenerizado mediante Docker, lo que facilita la replicación del entorno y la escalabilidad.
+
+---
+
+## 11. Contenerización y Orquestación
+
+La solución se distribuye en contenedores Docker. Se utiliza Docker Compose para levantar las dependencias necesarias (Cassandra, PostgreSQL, Redis, RabbitMQ, etc.) en entornos de desarrollo y prueba. Además, la arquitectura está preparada para escalar a entornos orquestados como Kubernetes si fuera necesario.
+
+---
+
+## 12. Conclusión
+
+Esta solución está diseñada para ser escalable y optimizada para operaciones de lectura, utilizando tecnologías distribuidas (Cassandra, Redis, RabbitMQ) y una arquitectura limpia basada en principios hexagonales. La separación de capas y el uso de inyección de dependencias facilitan el mantenimiento, la extensión y el testing del sistema.
